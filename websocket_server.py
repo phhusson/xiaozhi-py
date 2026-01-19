@@ -28,16 +28,8 @@ import scipy.io.wavfile
 
 import kroko_onnx
 
-# Import pyogg for Opus decoding
-try:
-    import pyogg.opus as opus
-    OPUS_AVAILABLE = True
-except ImportError:
-    OPUS_AVAILABLE = False
-    logging.warning("pyogg not available, Opus decoding will be disabled")
-
 recognizer = kroko_onnx.OnlineRecognizer.from_transducer(
-    model_path="Kroko-FR-Community-64-L-Streaming-001.data",
+    model_path="Kroko-FR-Community-128-L-Streaming-001.data",
     num_threads=1,
     provider="cpu",
     sample_rate=16000,
@@ -60,10 +52,10 @@ scipy.io.wavfile.write("output.wav", tts_model.sample_rate, audio.numpy())
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
+    stream=sys.stderr,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
 
 class WebSocketSession:
     """Represents a WebSocket session with a device"""
@@ -90,11 +82,8 @@ class WebSocketSession:
         self.listening = False
         self.speaking = False
         
-        # Opus decoder setup
+        self.file_output = open("hello.opus", "wb")
         self.opus_decoder = None
-        self.binary_protocol_version = 1  # Default to version 1
-        if OPUS_AVAILABLE:
-            self._initialize_opus_decoder()
         
         logger.info(f"New session created: {self.session_id}")
         logger.info(f"Device: {self.device_id}, Client: {self.client_id}")
@@ -118,10 +107,6 @@ class WebSocketSession:
             logger.error(f"Failed to send binary data: {e}")
     
     async def handle_hello(self, message: Dict[str, Any]):
-        """Handle hello message from device"""
-        if message.get('type') != 'hello':
-            return False
-        
         # Validate required fields
         if 'transport' not in message or message['transport'] != 'websocket':
             logger.error("Invalid transport in hello message")
@@ -130,6 +115,12 @@ class WebSocketSession:
         # Update audio parameters if provided by device
         if 'audio_params' in message:
             self.audio_params.update(message['audio_params'])
+        print("Got audio params", self.audio_params, file = sys.stderr)
+        from pyogg import OpusDecoder
+        self.opus_decoder = OpusDecoder()
+        self.opus_decoder.set_channels(self.audio_params['channels'])
+        self.opus_decoder.set_sampling_frequency(self.audio_params['sample_rate'])
+
         
         # Send hello response
         response = {
@@ -209,6 +200,18 @@ class WebSocketSession:
         # In a real implementation, you would process the Opus audio data
         # For now, just log it
         logger.info(f"Session {self.session_id}: Received {len(data)} bytes of audio data")
+        
+        f = self.file_output
+        res = self.opus_decoder.decode(bytearray(data))
+        f.write(res)
+        res = res.cast('h')
+        res = list(res)
+        res = [x / (32*1024) for x in res]
+        
+        self.kroko_stream.accept_waveform(self.audio_params['sample_rate'], res)
+        while recognizer.is_ready(self.kroko_stream):
+            recognizer.decode_streams([self.kroko_stream])
+        print(f"Kroko returned '{recognizer.get_result(self.kroko_stream)}'", file = sys.stderr)
         
         # If we're in speaking mode, we might want to send audio back
         #if self.speaking:
