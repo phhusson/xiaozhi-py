@@ -43,7 +43,7 @@ pocket-tts==1.0.1
 pydantic==2.12.5
 pydantic-core==2.41.5
 pygments==2.19.2
-pyogg==0.6.14a1
+pyogg @ git+https://github.com/teampyogg/pyogg@4118fc40067eb475468726c6bccf1242abfc24fc
 python-multipart==0.0.21
 pyyaml==6.0.3
 requests==2.32.5
